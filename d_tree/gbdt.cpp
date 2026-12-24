@@ -216,6 +216,7 @@ int main(int argc, char* argv[]) {
 
                 std::vector<Tlwe> out;
                 sumTotal += measureQuiet([&]{
+                    expandRequestV2I(cd);
                     inferenceV2IGradientForestCPCTreeParallel(out, forest, treeClass, numClasses, initQ, cd,
                                                               bskMP, ksk, delta, param, threads);
                 });
@@ -270,6 +271,7 @@ int main(int argc, char* argv[]) {
 
                 std::vector<Tlwe> out;
                 sumTotal += measureQuiet([&]{
+                    expandRequestTE0(cd);
                     inferenceTE0GradientForestCPCTreeParallel(out, forest, treeClass, numClasses, initQ, cd,
                                                               bskMP, ksk, delta, param, threads);
                 });

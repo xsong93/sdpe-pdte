@@ -17,9 +17,15 @@
 
 void encClientValV2I(ClientData& clientData, const vector<int>& val, const TrlweKey& key, const YatfheParameters& param) {
     const Torus one = modSwitchToTorus32(1, param.torusBase);
-    // enc
-    for (auto j = 0; j < val.size(); j++) {
-        symEncTrlweSingleSample(clientData.valRlwe[j], key, one, val[j]);
+    for (size_t j = 0; j < val.size(); j++) {
+        symEncTrlweSingleSampleCompressed(clientData.compressedValRlwe[j], key, one, val[j]);
+    }
+}
+
+void expandRequestV2I(ClientData& clientData) {
+    clientData.valRlwe.resize(clientData.compressedValRlwe.size());
+    for (size_t j = 0; j < clientData.compressedValRlwe.size(); j++) {
+        decompressTrlwe(clientData.valRlwe[j], clientData.compressedValRlwe[j]);
     }
 }
 

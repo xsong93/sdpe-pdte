@@ -74,6 +74,7 @@ int main(int argc, char* argv[]) {
             warmHelper.emplace(tree, param);
             ClientDataTE0 warmCd{tree.featureCount, param};
             encClientValTE0(warmCd, fd.samples[0], trlweKey, param);
+            expandRequestTE0(warmCd);
             rotTE0TreeCPC(*warmHelper, tree, warmCd, param, threads);
             sumTE0TreePathCPC(*warmHelper, tree, keys.ksk, param, threads);
         }
@@ -82,8 +83,8 @@ int main(int argc, char* argv[]) {
             ? (opt.warmupRotations + static_cast<int>(warmHelper->pathSum.size()) - 1) / static_cast<int>(warmHelper->pathSum.size())
             : 0;
 
-        double sumRot = 0, sumSum = 0, sumCal = 0, sumGroup = 0;
-        double cpuRot = 0, cpuSum = 0, cpuCal = 0, cpuGroup = 0;
+        double sumExpand = 0, sumRot = 0, sumSum = 0, sumCal = 0, sumGroup = 0;
+        double cpuExpand = 0, cpuRot = 0, cpuSum = 0, cpuCal = 0, cpuGroup = 0;
         int correct = 0;
 
         for (int si = 0; si < nSamples; ++si) {
@@ -91,7 +92,9 @@ int main(int argc, char* argv[]) {
             ClientDataTE0 cd{tree.featureCount, param};
             encClientValTE0(cd, fd.samples[si], trlweKey, param);
 
-            StageTime st;
+            StageTime st = measureBoth([&]{ expandRequestTE0(cd); });
+            sumExpand += st.wallMs;
+            cpuExpand += st.cpuMs;
             st = measureBoth([&]{ rotTE0TreeCPC(treeHelper, tree, cd, param, threads); });
             sumRot += st.wallMs;
             cpuRot += st.cpuMs;
@@ -117,6 +120,7 @@ int main(int argc, char* argv[]) {
             cout << "  [TE0] sample " << si << ": res=" << r << "  expected=" << fd.expected[si] << "\n";
         }
 
+        double avgExpand = sumExpand / nSamples;
         double avgRot = sumRot / nSamples;
         double avgSum = sumSum / nSamples;
         double avgCal = sumCal / nSamples;
@@ -125,6 +129,7 @@ int main(int argc, char* argv[]) {
         double commUploadKB = static_cast<double>(uploadBytes) / 1024.0;
         double commDownloadKB = static_cast<double>(downloadBytes) / 1024.0;
 
+        cout << "expandRequestTE0 avg: " << avgExpand << " ms\n";
         cout << "rotTE0TreeCPC avg: " << avgRot << " ms\n";
         cout << "sumTE0TreePathCPC avg: " << avgSum << " ms\n";
         cout << "calTE0TreeCPC avg: " << avgCal  << " ms\n";
@@ -138,16 +143,18 @@ int main(int argc, char* argv[]) {
         entry[SCHEME] = {
             {"nThreads", threads},
             {"warmup", opt.warmupRotations},
+            {"expandRequest_ms", avgExpand},
             {"compareTree_ms", avgRot},
             {"sumPath_ms", avgSum},
             {"selectLeaf_ms", avgCal},
             {"groupLeaf_ms", avgGroup},
-            {"total_ms", avgRot + avgSum + avgCal + avgGroup},
+            {"total_ms", avgExpand + avgRot + avgSum + avgCal + avgGroup},
+            {"expandRequest_cpu_ms", cpuExpand / nSamples},
             {"compareTree_cpu_ms", cpuRot / nSamples},
             {"sumPath_cpu_ms", cpuSum / nSamples},
             {"selectLeaf_cpu_ms", cpuCal / nSamples},
             {"groupLeaf_cpu_ms", cpuGroup / nSamples},
-            {"total_cpu_ms", (cpuRot + cpuSum + cpuCal + cpuGroup) / nSamples},
+            {"total_cpu_ms", (cpuExpand + cpuRot + cpuSum + cpuCal + cpuGroup) / nSamples},
             {"accuracy", accuracy},
             {"commUpload_KB", commUploadKB},
             {"commDownload_KB", commDownloadKB},

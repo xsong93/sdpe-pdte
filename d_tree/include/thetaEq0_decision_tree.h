@@ -16,15 +16,18 @@
 #include "yatfhe/trgsw.h"
 
 struct ClientDataTE0 {
+    vector<CompressedTrlwe> compressedValRlwe;
     vector<Trlwe> valRlwe;
 
     ClientDataTE0(const int dataSize, const YatfheParameters& param) :
-        valRlwe(dataSize, Trlwe{param}){}
+        compressedValRlwe(dataSize, CompressedTrlwe{param}){}
 
     size_t bytes() const {
-        if (valRlwe.empty()) return 0;
-        const auto& v = valRlwe[0];
-        return valRlwe.size() * (v.k + 1) * v.N * sizeof(Torus);
+        size_t total = 0;
+        for (const auto& ciphertext : compressedValRlwe) {
+            total += ciphertext.payloadSizeBytes();
+        }
+        return total;
     }
 };
 
@@ -134,6 +137,8 @@ struct DecisionTreeTE0CPCHelper {
 };
 
 void encClientValTE0(ClientDataTE0& clientData, const vector<int>& val, const TrlweKey& key, const YatfheParameters& param);
+
+void expandRequestTE0(ClientDataTE0& clientData);
 
 void buildTE0TreeCPC(DecisionTreeTE0CPC& tree, const vector<Node>& nodes, const YatfheParameters& param);
 
