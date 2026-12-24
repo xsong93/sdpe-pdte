@@ -8,8 +8,8 @@ static constexpr const char* SCHEME = "OURS";
 
 
 static void setSchemeParams(YatfheParameters& param) {
-    param.n = 840;
-    param.lweNoiseB = 14;
+    param.n = 800;
+    param.lweNoiseB = 15;
     param.torusBase = 32;
     param.setRadixBits(7);
     param.l = 4;
@@ -67,30 +67,29 @@ int main(int argc, char* argv[]) {
         const size_t uploadBytes = ClientData{tree.featureCount, param}.bytes();
         const size_t downloadBytes = Tlwe{param.n}.bytes;
 
-        std::optional<DecisionTreeV2ICPCHelper> warmHelper;
-        if (opt.warmupRotations > 0) {
-            warmHelper.emplace(tree, param);
+        for (int done = 0; done < opt.warmupRotations;) {
+            DecisionTreeV2ICPCHelper warmHelper{tree, param};
             ClientData warmCd{tree.featureCount, param};
             encClientValV2I(warmCd, fd.samples[0], trlweKey, param);
             expandRequestV2I(warmCd);
-            rotV2ITreeCPC(*warmHelper, tree, warmCd, param, threads);
-            sumV2ITreePathCPC(*warmHelper, tree, keys.ksk, param, threads);
+            rotV2ITreeCPC(warmHelper, tree, warmCd, param, threads);
+            sumV2ITreePathCPC(warmHelper, tree, keys.ksk, param, threads);
+            calV2ITreeCPC(warmHelper, keys.bskMP, param, threads);
+            Tlwe warmRes{param.n};
+            groupLeafV2ITreeCPC(warmRes, warmHelper, keys.ksk, param);
+            done += static_cast<int>(warmHelper.pathSum.size());
         }
 
-        const int warmCalls = warmHelper
-            ? (opt.warmupRotations + static_cast<int>(warmHelper->pathSum.size()) - 1) / static_cast<int>(warmHelper->pathSum.size())
-            : 0;
-
-        double sumExpand = 0, sumRot = 0, sumSum = 0, sumCal = 0, sumGroup = 0;
+        double sumEncrypt = 0, sumExpand = 0, sumRot = 0, sumSum = 0, sumCal = 0, sumGroup = 0;
         double cpuExpand = 0, cpuRot = 0, cpuSum = 0, cpuCal = 0, cpuGroup = 0;
         int correct = 0;
 
         for (int si = 0; si < nSamples; ++si) {
             DecisionTreeV2ICPCHelper treeHelper{tree, param};
             ClientData cd{tree.featureCount, param};
-            encClientValV2I(cd, fd.samples[si], trlweKey, param);
-
-            StageTime st = measureBoth([&]{ expandRequestV2I(cd); });
+            StageTime st = measureBoth([&]{ encClientValV2I(cd, fd.samples[si], trlweKey, param); });
+            sumEncrypt += st.wallMs;
+            st = measureBoth([&]{ expandRequestV2I(cd); });
             sumExpand += st.wallMs;
             cpuExpand += st.cpuMs;
             st = measureBoth([&]{ rotV2ITreeCPC(treeHelper, tree, cd, param, threads); });
@@ -99,10 +98,6 @@ int main(int argc, char* argv[]) {
             st = measureBoth([&]{ sumV2ITreePathCPC(treeHelper, tree, keys.ksk, param, threads); });
             sumSum += st.wallMs;
             cpuSum += st.cpuMs;
-
-            for (int w = 0; w < warmCalls; ++w) {
-                calV2ITreeCPC(*warmHelper, keys.bskMP, param, threads);
-            }
 
             st = measureBoth([&]{ calV2ITreeCPC(treeHelper, keys.bskMP, param, threads); });
             sumCal += st.wallMs;
@@ -133,7 +128,7 @@ int main(int argc, char* argv[]) {
         cout << "sumV2ITreePathCPC avg: " << avgSum << " ms\n";
         cout << "calV2ITreeValToIndex avg: " << avgCal << " ms\n";
         cout << "groupLeafV2ITreeCPC avg: " << avgGroup << " ms\n";
-        cout << "OURS warmup: " << opt.warmupRotations << " untimed rotations per selectLeaf call\n";
+        cout << "OURS warmup: " << opt.warmupRotations << " untimed rotations per tree\n";
         cout << "OURS accuracy: " << correct << "/" << nSamples << " (" << accuracy * 100.0 << "%)\n";
         cout << "OURS comm upload: " << commUploadKB << " KB"
              << " download: " << commDownloadKB << " KB"
@@ -142,6 +137,7 @@ int main(int argc, char* argv[]) {
         entry[SCHEME] = {
             {"nThreads", threads},
             {"warmup", opt.warmupRotations},
+            {"clientEncrypt_ms", sumEncrypt / nSamples},
             {"expandRequest_ms", avgExpand},
             {"compareTree_ms", avgRot},
             {"sumPath_ms", avgSum},

@@ -69,30 +69,29 @@ int main(int argc, char* argv[]) {
         const size_t uploadBytes = ClientDataTE0{tree.featureCount, param}.bytes();
         const size_t downloadBytes = Tlwe{param.n}.bytes;
 
-        std::optional<DecisionTreeTE0CPCHelper> warmHelper;
-        if (opt.warmupRotations > 0) {
-            warmHelper.emplace(tree, param);
+        for (int done = 0; done < opt.warmupRotations;) {
+            DecisionTreeTE0CPCHelper warmHelper{tree, param};
             ClientDataTE0 warmCd{tree.featureCount, param};
             encClientValTE0(warmCd, fd.samples[0], trlweKey, param);
             expandRequestTE0(warmCd);
-            rotTE0TreeCPC(*warmHelper, tree, warmCd, param, threads);
-            sumTE0TreePathCPC(*warmHelper, tree, keys.ksk, param, threads);
+            rotTE0TreeCPC(warmHelper, tree, warmCd, param, threads);
+            sumTE0TreePathCPC(warmHelper, tree, keys.ksk, param, threads);
+            calTE0TreeCPC(warmHelper, keys.bskMP, param, threads);
+            Tlwe warmRes{param.n};
+            groupLeafTE0TreeCPC(warmRes, warmHelper, keys.ksk, param);
+            done += static_cast<int>(warmHelper.pathSum.size());
         }
 
-        const int warmCalls = warmHelper
-            ? (opt.warmupRotations + static_cast<int>(warmHelper->pathSum.size()) - 1) / static_cast<int>(warmHelper->pathSum.size())
-            : 0;
-
-        double sumExpand = 0, sumRot = 0, sumSum = 0, sumCal = 0, sumGroup = 0;
+        double sumEncrypt = 0, sumExpand = 0, sumRot = 0, sumSum = 0, sumCal = 0, sumGroup = 0;
         double cpuExpand = 0, cpuRot = 0, cpuSum = 0, cpuCal = 0, cpuGroup = 0;
         int correct = 0;
 
         for (int si = 0; si < nSamples; ++si) {
             DecisionTreeTE0CPCHelper treeHelper{tree, param};
             ClientDataTE0 cd{tree.featureCount, param};
-            encClientValTE0(cd, fd.samples[si], trlweKey, param);
-
-            StageTime st = measureBoth([&]{ expandRequestTE0(cd); });
+            StageTime st = measureBoth([&]{ encClientValTE0(cd, fd.samples[si], trlweKey, param); });
+            sumEncrypt += st.wallMs;
+            st = measureBoth([&]{ expandRequestTE0(cd); });
             sumExpand += st.wallMs;
             cpuExpand += st.cpuMs;
             st = measureBoth([&]{ rotTE0TreeCPC(treeHelper, tree, cd, param, threads); });
@@ -101,10 +100,6 @@ int main(int argc, char* argv[]) {
             st = measureBoth([&]{ sumTE0TreePathCPC(treeHelper, tree, keys.ksk, param, threads); });
             sumSum += st.wallMs;
             cpuSum += st.cpuMs;
-
-            for (int w = 0; w < warmCalls; ++w) {
-                calTE0TreeCPC(*warmHelper, keys.bskMP, param, threads);
-            }
 
             st = measureBoth([&]{ calTE0TreeCPC(treeHelper, keys.bskMP, param, threads); });
             sumCal += st.wallMs;
@@ -134,7 +129,7 @@ int main(int argc, char* argv[]) {
         cout << "sumTE0TreePathCPC avg: " << avgSum << " ms\n";
         cout << "calTE0TreeCPC avg: " << avgCal  << " ms\n";
         cout << "groupLeafTE0TreeCPC avg: " << avgGroup << " ms\n";
-        cout << "TE0 warmup: " << opt.warmupRotations << " untimed rotations per selectLeaf call\n";
+        cout << "TE0 warmup: " << opt.warmupRotations << " untimed rotations per tree\n";
         cout << "TE0 accuracy: " << correct << "/" << nSamples << " (" << accuracy * 100.0 << "%)\n";
         cout << "TE0 comm upload: " << commUploadKB << " KB"
              << "  download: " << commDownloadKB << " KB"
@@ -143,6 +138,7 @@ int main(int argc, char* argv[]) {
         entry[SCHEME] = {
             {"nThreads", threads},
             {"warmup", opt.warmupRotations},
+            {"clientEncrypt_ms", sumEncrypt / nSamples},
             {"expandRequest_ms", avgExpand},
             {"compareTree_ms", avgRot},
             {"sumPath_ms", avgSum},
