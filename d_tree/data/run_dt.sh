@@ -55,6 +55,7 @@ mkdir -p out
 
 rm -f out/*_q"$b"_ours_o.json out/*_q"$b"_te0_o.json
 
+# yatfhe sizes its thread pool to the CPUs it may use, so one CPU keeps each run single-threaded.
 for d in "${DEPTHS[@]}"; do
     trees=()
     for ds in "${DATASETS[@]}"; do
@@ -65,12 +66,12 @@ for d in "${DEPTHS[@]}"; do
     read -r -a te0_args  <<<"$(param_args "${TE0_PARAMS[$d]}")"
 
     echo "=== depth $d | OURS ${OURS_PARAMS[$d]} | warmup $DT_WARMUP ==="
-    "$BIN"/d_tree_ours_main "${trees[@]}" "${ours_args[@]}" \
+    taskset -c 0 "$BIN"/d_tree_ours_main "${trees[@]}" "${ours_args[@]}" \
         --warmup "$DT_WARMUP" \
         --json-output out/d"$d"_q"$b"_ours_o.json
 
     echo "=== depth $d | TE0  ${TE0_PARAMS[$d]} | warmup $DT_WARMUP ==="
-    "$BIN"/d_tree_te0_main "${trees[@]}" "${te0_args[@]}" \
+    taskset -c 0 "$BIN"/d_tree_te0_main "${trees[@]}" "${te0_args[@]}" \
         --warmup "$DT_WARMUP" \
         --json-output out/d"$d"_q"$b"_te0_o.json
 done
