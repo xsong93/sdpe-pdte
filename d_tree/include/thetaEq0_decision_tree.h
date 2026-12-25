@@ -48,7 +48,7 @@ struct DecisionTreeTE0CPC {
     int featureCount{};
     int quantWidth{};
     std::vector<PlainNodeTE0> nodes;
-    std::vector<int> leafParentsIdx;
+    std::vector<std::pair<int,bool>> leafSlots; // (nodeIdx, isLeft)
     std::vector<Integer> leafValues;
 
     DecisionTreeTE0CPC() = default;
@@ -82,7 +82,6 @@ struct DecisionTreeTE0CPCHelper {
     std::vector<Tlwe> tlwes;
     Trlwe accTrlwe;
     Tlwe groupTmp;
-    std::vector<std::pair<int,bool>> leafSlots; // (nodeIdx, isLeft)
 
     DecisionTreeTE0CPCHelper(const DecisionTreeTE0CPC& tree, const YatfheParameters& p) :
         pathSum(tree.leafValues.size(), Tlwe{p.n}),
@@ -94,15 +93,9 @@ struct DecisionTreeTE0CPCHelper {
         leafVals(tree.leafValues.size(), Trlwe{p}),
         tlwes(tree.leafValues.size(), Tlwe{p.N * p.k}),
         accTrlwe(p),
-        groupTmp(p.N * p.k),
-        leafSlots(tree.leafValues.size()) {
+        groupTmp(p.N * p.k) {
         for (size_t i = 0; i < tree.leafValues.size(); i++) {
             generateTestPolynomialValue(tv[i], tree.leafValues[i]);
-        }
-        int s = 0;
-        for (const auto idx : tree.leafParentsIdx) {
-            if (tree.nodes[idx].leftChild  == -1) leafSlots[s++] = {idx, true};
-            if (tree.nodes[idx].rightChild == -1) leafSlots[s++] = {idx, false};
         }
     }
 
@@ -117,8 +110,7 @@ struct DecisionTreeTE0CPCHelper {
         leafVals(tree.leafValues.size(), Trlwe{p}),
         tlwes(tree.leafValues.size(), Tlwe{p.N * p.k}),
         accTrlwe(p),
-        groupTmp(p.N * p.k),
-        leafSlots(tree.leafValues.size()) {
+        groupTmp(p.N * p.k) {
         const int modQ = 2 * p.N;
         const int boundary = modQ / p.torusBase / 2;
         for (size_t i = 0; i < tree.leafValues.size(); i++) {
@@ -128,11 +120,6 @@ struct DecisionTreeTE0CPCHelper {
                 tv[i].coeffs[j] = modSwitchToTorusGeneral(static_cast<int32_t>(tmp), delta, TORUS_Q);
             }
         }
-        int s = 0;
-        for (const auto idx : tree.leafParentsIdx) {
-            if (tree.nodes[idx].leftChild  == -1) leafSlots[s++] = {idx, true};
-            if (tree.nodes[idx].rightChild == -1) leafSlots[s++] = {idx, false};
-        }
     }
 };
 
@@ -140,7 +127,7 @@ void encClientValTE0(ClientDataTE0& clientData, const vector<int>& val, const Tr
 
 void expandRequestTE0(ClientDataTE0& clientData);
 
-void buildTE0TreeCPC(DecisionTreeTE0CPC& tree, const vector<Node>& nodes, const YatfheParameters& param);
+void buildTE0TreeCPC(DecisionTreeTE0CPC& tree, const vector<Node>& nodes, const YatfheParameters& param, bool skipZero = false);
 
 void rotTE0TreeCPC(DecisionTreeTE0CPCHelper& treeHelper, const DecisionTreeTE0CPC& tree, const ClientDataTE0& clientData,
                          const YatfheParameters& param, int numOuterThreads = 0);
@@ -160,7 +147,7 @@ void traverseTE0TreeCPC(Tlwe& res, DecisionTreeTE0CPCHelper& treeHelper, const D
                         int numOuterThreads = 0);
 
 void buildTE0ForestCPC(std::vector<DecisionTreeTE0CPC>& forest, const std::vector<std::vector<Node>>& nodes,
-                       int featureCount, const YatfheParameters& param);
+                       int featureCount, const YatfheParameters& param, bool skipZero = false);
 
 void inferenceTE0GradientForestCPC(std::vector<Tlwe>& out, const std::vector<DecisionTreeTE0CPC>& forest,
                                    const std::vector<int>& treeClass, int numClasses, const std::vector<int>& initQ,

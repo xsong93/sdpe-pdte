@@ -29,7 +29,7 @@ void expandRequestV2I(ClientData& clientData) {
     }
 }
 
-void buildV2ITreeCPC(DecisionTreeV2ICPC& tree, const vector<Node>& nodes, const YatfheParameters& param) {
+void buildV2ITreeCPC(DecisionTreeV2ICPC& tree, const vector<Node>& nodes, const YatfheParameters& param, const bool skipZero) {
     if (!(nodes[0].quantWidth > 0 && nodes[0].quantWidth <= param.N)) {
         fprintf(stderr, "quantWidth = %d, param.N = %d\n", nodes[0].quantWidth, param.N);
         throw std::runtime_error("quantWidth out of range");
@@ -42,10 +42,6 @@ void buildV2ITreeCPC(DecisionTreeV2ICPC& tree, const vector<Node>& nodes, const 
         treeNode.featureIdx = node.featureIdx;
         treeNode.leftChild = node.leftChild;
         treeNode.rightChild = node.rightChild;
-
-        if (node.leftChild == -1 || node.rightChild == -1) {
-            tree.leafParentsIdx.push_back(x);
-        }
 
         for (auto i = param.N - 1; i >= 0; i--) {
             if (i == 0) {
@@ -63,7 +59,10 @@ void buildV2ITreeCPC(DecisionTreeV2ICPC& tree, const vector<Node>& nodes, const 
             treeNode.threshold.coeffs[i] = 0;
         }
 
-        if (node.isLeaf) {
+        const bool keepLeft = node.leftChild == -1 && (!skipZero || node.leafValueLeft != 0);
+        const bool keepRight = node.rightChild == -1 && (!skipZero || node.leafValueRight != 0);
+        if (keepLeft || keepRight) {
+            tree.leafParentsIdx.push_back(x);
             for (int j = 0; j < 2; j++) {
                 const auto child = j == 0 ? node.leftChild : node.rightChild;
 
@@ -215,12 +214,12 @@ void traverseV2ITreeNoSwitchCPC(DecisionTreeV2ICPCHelper& treeHelper, const Deci
 }
 
 void buildV2IForestCPC(std::vector<DecisionTreeV2ICPC>& forest, const std::vector<std::vector<Node>>& nodes,
-                       const int featureCount, const YatfheParameters& param) {
+                       const int featureCount, const YatfheParameters& param, const bool skipZero) {
     forest.reserve(nodes.size());
     for (const auto& treeNodes : nodes) {
         const int nodeCount = static_cast<int>(treeNodes.size());
         forest.emplace_back(nodeCount, featureCount, param);
-        buildV2ITreeCPC(forest.back(), treeNodes, param);
+        buildV2ITreeCPC(forest.back(), treeNodes, param, skipZero);
     }
 }
 
@@ -305,7 +304,9 @@ void inferenceV2IGradientForestCPCTreeParallel(std::vector<Tlwe>& out, const std
                     const auto& treeI = forest[i];
                     DecisionTreeV2ICPCHelper treeHelper{treeI, delta, param};
                     traverseV2ITreeNoSwitchCPC(treeHelper, treeI, cd, bskMP, ksk, param, 1);
-                    addTrlwe(myAcc[treeClass[i]], myAcc[treeClass[i]], treeHelper.accTrlwe);
+                    if (!treeI.leafParentsIdx.empty()) {
+                        addTrlwe(myAcc[treeClass[i]], myAcc[treeClass[i]], treeHelper.accTrlwe);
+                    }
                 }
             });
         }

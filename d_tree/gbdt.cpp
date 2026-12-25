@@ -2,7 +2,8 @@
 // Created by xsong93 on 7/18/26.
 //
 #include "yatfhe/bootstrapping.h"
-#include "include/v2i_decision_tree.h"
+#include "include/best_constant.h"
+#include "include/setup_cost.h"
 #include "include/v2i_decision_tree_CPC.h"
 #include "yatfhe/tlwe.h"
 #include "yatfhe/trlwe.h"
@@ -16,6 +17,7 @@
 #include <iomanip>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <nlohmann/json.hpp>
 
 #include "include/thetaEq0_decision_tree.h"
@@ -38,7 +40,9 @@ struct ForestData {
 
 static ForestData loadForestFromJson(const string& path) {
     std::ifstream f(path);
-    if (!f.is_open()) throw std::runtime_error("Cannot open: " + path);
+    if (!f.is_open()) {
+        throw std::runtime_error("Cannot open: " + path);
+    }
     nlohmann::json j;
     f >> j;
 
@@ -50,10 +54,18 @@ static ForestData loadForestFromJson(const string& path) {
     fd.plaintextAccuracy = j.at("plaintextAccuracy").get<double>();
     fd.quantizedAccuracy = j.at("quantizedAccuracy").get<double>();
 
-    if (j.contains("model")) fd.model = j.at("model").get<string>();
-    if (j.contains("kappa")) fd.kappa = j.at("kappa").get<int>();
-    if (j.contains("treeClass")) fd.treeClass = j.at("treeClass").get<vector<int>>();
-    if (j.contains("initQ")) fd.initQ = j.at("initQ").get<vector<int>>();
+    if (j.contains("model")) {
+        fd.model = j.at("model").get<string>();
+    }
+    if (j.contains("kappa")) {
+        fd.kappa = j.at("kappa").get<int>();
+    }
+    if (j.contains("treeClass")) {
+        fd.treeClass = j.at("treeClass").get<vector<int>>();
+    }
+    if (j.contains("initQ")) {
+        fd.initQ = j.at("initQ").get<vector<int>>();
+    }
 
     for (const auto& tree : j.at("forest")) {
         vector<Node> treeNodes;
@@ -75,8 +87,9 @@ static ForestData loadForestFromJson(const string& path) {
         }
         fd.nodes.push_back(std::move(treeNodes));
     }
-    for (const auto& row : j.at("samples"))
+    for (const auto& row : j.at("samples")) {
         fd.samples.push_back(row.get<vector<int>>());
+    }
     fd.expected = j.at("expected").get<vector<int>>();
     return fd;
 }
@@ -87,36 +100,89 @@ static string baseName(const string& path) {
 }
 
 static string withGSuffix(const string& path) {
-    if (path.empty()) return path;
+    if (path.empty()) {
+        return path;
+    }
     auto slash = path.find_last_of("/\\");
     auto nameStart = (slash == string::npos) ? 0 : slash + 1;
     auto dot = path.find_last_of('.');
     auto stemEnd = (dot == string::npos || dot < nameStart) ? path.size() : dot;
     const string stem = path.substr(nameStart, stemEnd - nameStart);
-    if (stem.size() >= 2 && stem.compare(stem.size() - 2, 2, "_g") == 0) return path;
+    if (stem.size() >= 2 && stem.compare(stem.size() - 2, 2, "_g") == 0) {
+        return path;
+    }
     return path.substr(0, stemEnd) + "_g" + path.substr(stemEnd);
+}
+
+static vector<vector<Node>> shiftForest(const vector<vector<Node>>& original, const vector<int>& treeClass, vector<int>& initQ, const bool perParent) {
+    auto nodes = original;
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        const int shift = bestConstant(nodes[i], perParent);
+        initQ[treeClass[i]] += shift;
+        for (auto& node : nodes[i]) {
+            if (node.leftChild == -1) {
+                node.leafValueLeft -= shift;
+            }
+            if (node.rightChild == -1) {
+                node.leafValueRight -= shift;
+            }
+        }
+    }
+    return nodes;
+}
+
+static vector<long> plaintextScores(const ForestData& fd, const vector<int>& sample, const vector<int>& treeClass, const vector<int>& initQ) {
+    vector<long> scores(initQ.begin(), initQ.end());
+    for (size_t i = 0; i < fd.nodes.size(); ++i) {
+        const auto& tree = fd.nodes[i];
+        int idx = 0;
+        while (true) {
+            const auto& node = tree[idx];
+            const bool left = sample[node.featureIdx] <= node.threshold;
+            idx = left ? node.leftChild : node.rightChild;
+            if (idx == -1) {
+                scores[treeClass[i]] += left ? node.leafValueLeft : node.leafValueRight;
+                break;
+            }
+        }
+    }
+    return scores;
 }
 
 int main(int argc, char* argv[]) {
     if (argc < 2) {
-        cerr << "Usage: " << argv[0] << " <tree.json> [tree2.json ...] [--json-output <out.json>] [--threads <n>]\n";
+        cerr << "Usage: " << argv[0] << " <tree.json> [tree2.json ...] [--json-output <out.json>] [--threads <n>]"
+             << " [--skip-leaves none|zero|constant]\n";
         return 1;
     }
 
     vector<string> treePaths;
     string jsonOutputPath;
+    string skipLeaves = "constant";
     int numThreads = static_cast<int>(std::thread::hardware_concurrency());
     for (int i = 1; i < argc; ++i) {
         string arg = argv[i];
         if (arg == "--json-output") {
-            if (++i < argc) jsonOutputPath = withGSuffix(argv[i]);
+            if (++i < argc) {
+                jsonOutputPath = withGSuffix(argv[i]);
+            }
         } else if (arg == "--threads") {
-            if (++i < argc) numThreads = std::stoi(argv[i]);
+            if (++i < argc) {
+                numThreads = std::stoi(argv[i]);
+            }
+        } else if (arg == "--skip-leaves") {
+            skipLeaves = ++i < argc ? argv[i] : "";
+            if (skipLeaves != "none" && skipLeaves != "zero" && skipLeaves != "constant") {
+                cerr << "Error: --skip-leaves requires none, zero or constant.\n";
+                return 1;
+            }
         } else {
             treePaths.push_back(arg);
         }
     }
-    if (numThreads < 1) numThreads = 1;
+    if (numThreads < 1) {
+        numThreads = 1;
+    }
 
     if (treePaths.empty()) {
         cerr << "Error: no tree files specified.\n";
@@ -168,16 +234,33 @@ int main(int argc, char* argv[]) {
         const int nTreesTot = static_cast<int>(fd.nodes.size());
         const int nSamples = static_cast<int>(fd.samples.size());
 
-        vector<int> initQ = fd.initQ.empty() ? vector<int>{0} : fd.initQ;
+        const vector<int> initQ = fd.initQ.empty() ? vector<int>{0} : fd.initQ;
         vector<int> treeClass = fd.treeClass;
-        if (treeClass.empty()) treeClass.assign(nTreesTot, 0);
+        if (treeClass.empty()) {
+            treeClass.assign(nTreesTot, 0);
+        }
         const int numClasses = static_cast<int>(initQ.size());
         const int delta = 1 << fd.kappa;
 
-        auto argmaxClass = [&](const vector<long>& scores) {
+        auto decryptAndCheck = [&](vector<Tlwe>& out, const int si, int& wrongScores) {
+            const auto expected = plaintextScores(fd, fd.samples[si], treeClass, initQ);
+            vector<long> scores(numClasses);
+            for (int k = 0; k < numClasses; ++k) {
+                scores[k] = symDecTlweToInt(out[k], tlweKey, delta);
+                if (scores[k] != expected[k]) {
+                    ++wrongScores;
+                }
+            }
+            // Binary models have a single score, and its sign decides the class.
+            if (numClasses == 1) {
+                return scores[0] > 0 ? 1 : 0;
+            }
             int best = 0;
-            for (int k = 1; k < numClasses; ++k)
-                if (scores[k] > scores[best]) best = k;
+            for (int k = 1; k < numClasses; ++k) {
+                if (scores[k] > scores[best]) {
+                    best = k;
+                }
+            }
             return best;
         };
 
@@ -198,10 +281,25 @@ int main(int argc, char* argv[]) {
         entry["nFeatures"] = fd.nFeatures;
         entry["nSamples"] = nSamples;
 
+        auto prepare = [&](auto& forest, const auto build, const bool perParent) {
+            auto adjustedInit = initQ;
+            if (skipLeaves == "constant") {
+                const auto nodes = shiftForest(fd.nodes, treeClass, adjustedInit, perParent);
+                build(forest, nodes, fd.nFeatures, param, true);
+            } else {
+                build(forest, fd.nodes, fd.nFeatures, param, skipLeaves == "zero");
+            }
+            return adjustedInit;
+        };
+
         // --- OURS CPC (multiclass GBDT forest) ---
         {
             std::vector<DecisionTreeV2ICPC> forest;
-            buildV2IForestCPC(forest, fd.nodes, fd.nFeatures, param);
+            const auto adjustedInit = prepare(forest, buildV2IForestCPC, true);
+            size_t numPbs = 0;
+            for (const auto& tree : forest) {
+                numPbs += tree.leafParentsIdx.size();
+            }
             const int threads = numThreads;
 
             const size_t uploadBytes = ClientData{fd.nFeatures, param}.bytes();
@@ -209,6 +307,7 @@ int main(int argc, char* argv[]) {
 
             double sumTotal = 0;
             int correct = 0;
+            int wrongScores = 0;
 
             for (int si = 0; si < nSamples; ++si) {
                 ClientData cd{fd.nFeatures, param};
@@ -217,16 +316,14 @@ int main(int argc, char* argv[]) {
                 std::vector<Tlwe> out;
                 sumTotal += measureQuiet([&]{
                     expandRequestV2I(cd);
-                    inferenceV2IGradientForestCPCTreeParallel(out, forest, treeClass, numClasses, initQ, cd,
+                    inferenceV2IGradientForestCPCTreeParallel(out, forest, treeClass, numClasses, adjustedInit, cd,
                                                               bskMP, ksk, delta, param, threads);
                 });
 
-                // client decrypts + argmax.
-                std::vector<long> scores(numClasses);
-                for (int k = 0; k < numClasses; ++k)
-                    scores[k] = symDecTlweToInt(out[k], tlweKey, delta);
-                const int predicted = argmaxClass(scores);
-                if (predicted == fd.expected[si]) correct++;
+                const int predicted = decryptAndCheck(out, si, wrongScores);
+                if (predicted == fd.expected[si]) {
+                    ++correct;
+                }
                 cout << "  [OURS] sample " << si << ": pred=" << predicted
                      << "  expected=" << fd.expected[si] << "\n";
             }
@@ -237,6 +334,7 @@ int main(int argc, char* argv[]) {
             double commDownloadKB = static_cast<double>(downloadBytes) / 1024.0;
 
             cout << "inferenceV2IGradientForestCPC avg: " << avgTotal << " ms\n";
+            cout << "OURS wrong scores: " << wrongScores << "\n";
             cout << "OURS accuracy: " << correct << "/" << nSamples
                  << " (" << accuracy * 100.0 << "%)\n";
             cout << "OURS comm upload: " << commUploadKB << " KB"
@@ -244,6 +342,9 @@ int main(int argc, char* argv[]) {
                  << "  total: " << commUploadKB + commDownloadKB << " KB\n";
 
             entry["OURS"] = {
+                {"skipLeaves", skipLeaves},
+                {"numPbs", numPbs},
+                {"wrongScores", wrongScores},
                 {"total_ms", avgTotal},
                 {"nThreads", threads},
                 {"accuracy", accuracy},
@@ -256,7 +357,11 @@ int main(int argc, char* argv[]) {
         // --- TE0 CPC (multiclass GBDT forest) ---
         {
             std::vector<DecisionTreeTE0CPC> forest;
-            buildTE0ForestCPC(forest, fd.nodes, fd.nFeatures, param);
+            const auto adjustedInit = prepare(forest, buildTE0ForestCPC, false);
+            size_t numPbs = 0;
+            for (const auto& tree : forest) {
+                numPbs += tree.leafSlots.size();
+            }
             const int threads = numThreads;
 
             const size_t uploadBytes = ClientDataTE0{fd.nFeatures, param}.bytes();
@@ -264,6 +369,7 @@ int main(int argc, char* argv[]) {
 
             double sumTotal = 0;
             int correct = 0;
+            int wrongScores = 0;
 
             for (int si = 0; si < nSamples; ++si) {
                 ClientDataTE0 cd{fd.nFeatures, param};
@@ -272,16 +378,14 @@ int main(int argc, char* argv[]) {
                 std::vector<Tlwe> out;
                 sumTotal += measureQuiet([&]{
                     expandRequestTE0(cd);
-                    inferenceTE0GradientForestCPCTreeParallel(out, forest, treeClass, numClasses, initQ, cd,
+                    inferenceTE0GradientForestCPCTreeParallel(out, forest, treeClass, numClasses, adjustedInit, cd,
                                                               bskMP, ksk, delta, param, threads);
                 });
 
-                // client decrypts + argmax.
-                std::vector<long> scores(numClasses);
-                for (int k = 0; k < numClasses; ++k)
-                    scores[k] = symDecTlweToInt(out[k], tlweKey, delta);
-                const int predicted = argmaxClass(scores);
-                if (predicted == fd.expected[si]) correct++;
+                const int predicted = decryptAndCheck(out, si, wrongScores);
+                if (predicted == fd.expected[si]) {
+                    ++correct;
+                }
                 cout << "  [TE0] sample " << si << ": pred=" << predicted
                      << "  expected=" << fd.expected[si] << "\n";
             }
@@ -292,6 +396,7 @@ int main(int argc, char* argv[]) {
             double commDownloadKB = static_cast<double>(downloadBytes) / 1024.0;
 
             cout << "inferenceTE0GradientForestCPC avg: " << avgTotal << " ms\n";
+            cout << "TE0 wrong scores: " << wrongScores << "\n";
             cout << "TE0 accuracy: " << correct << "/" << nSamples
                  << " (" << accuracy * 100.0 << "%)\n";
             cout << "TE0 comm upload: " << commUploadKB << " KB"
@@ -299,6 +404,9 @@ int main(int argc, char* argv[]) {
                  << "  total: " << commUploadKB + commDownloadKB << " KB\n";
 
             entry["TE0"] = {
+                {"skipLeaves", skipLeaves},
+                {"numPbs", numPbs},
+                {"wrongScores", wrongScores},
                 {"total_ms", avgTotal},
                 {"nThreads", threads},
                 {"accuracy", accuracy},
@@ -312,6 +420,7 @@ int main(int argc, char* argv[]) {
     }
 
     nlohmann::json output;
+    output["setup"] = setupToJson(measureSetupCost(bskMP, ksk, param), bskMP, ksk, param, level);
     output["results"] = std::move(results);
 
     if (!jsonOutputPath.empty()) {

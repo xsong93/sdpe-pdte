@@ -97,7 +97,7 @@ struct DecisionTreeV2ICPCHelper {
                 const auto idx = tree.leafParentsIdx[i];
                 if (tree.nodes[idx].leftChild  == -1) {
                     int upperBound = tree.leafSlots[k].first == 0 ? boundary : tree.leafSlots[k].first + boundary;
-                    int lowerBound = tree.leafSlots[k].first == 0 ? p.N - boundary - 1 : tree.leafSlots[k].first - boundary;
+                    int lowerBound = tree.leafSlots[k].first == 0 ? p.N - boundary : tree.leafSlots[k].first - boundary;
                     for (auto j = 0; j < p.N; j++) {
                         if (tree.leafSlots[k].first == 0) {
                             const auto tmp = j < upperBound ? tree.leafSlots[k].second : j >= lowerBound ? -tree.leafSlots[k].second : 0;
@@ -111,7 +111,7 @@ struct DecisionTreeV2ICPCHelper {
                 }
                 if (tree.nodes[idx].rightChild == -1) {
                     int upperBound = tree.leafSlots[k].first == 0 ? boundary : tree.leafSlots[k].first + boundary;
-                    int lowerBound = tree.leafSlots[k].first == 0 ? p.N - boundary - 1 : tree.leafSlots[k].first - boundary;
+                    int lowerBound = tree.leafSlots[k].first == 0 ? p.N - boundary : tree.leafSlots[k].first - boundary;
                     for (auto j = 0; j < p.N; j++) {
                         if (tree.leafSlots[k].first == 0) {
                             const auto tmp = j < upperBound ? tree.leafSlots[k].second : j >= lowerBound ? -tree.leafSlots[k].second : 0;
@@ -146,7 +146,7 @@ struct DecisionTreeV2ICPCHelper {
                 const auto idx = tree.leafParentsIdx[i];
                 if (tree.nodes[idx].leftChild  == -1) {
                     int upperBound = tree.leafSlots[k].first == 0 ? boundary : tree.leafSlots[k].first + boundary;
-                    int lowerBound = tree.leafSlots[k].first == 0 ? p.N - boundary - 1 : tree.leafSlots[k].first - boundary;
+                    int lowerBound = tree.leafSlots[k].first == 0 ? p.N - boundary : tree.leafSlots[k].first - boundary;
                     for (auto j = 0; j < p.N; j++) {
                         if (tree.leafSlots[k].first == 0) {
                             const auto tmp = j < upperBound ? tree.leafSlots[k].second : j >= lowerBound ? -tree.leafSlots[k].second : 0;
@@ -160,7 +160,7 @@ struct DecisionTreeV2ICPCHelper {
                 }
                 if (tree.nodes[idx].rightChild == -1) {
                     int upperBound = tree.leafSlots[k].first == 0 ? boundary : tree.leafSlots[k].first + boundary;
-                    int lowerBound = tree.leafSlots[k].first == 0 ? p.N - boundary - 1 : tree.leafSlots[k].first - boundary;
+                    int lowerBound = tree.leafSlots[k].first == 0 ? p.N - boundary : tree.leafSlots[k].first - boundary;
                     for (auto j = 0; j < p.N; j++) {
                         if (tree.leafSlots[k].first == 0) {
                             const auto tmp = j < upperBound ? tree.leafSlots[k].second : j >= lowerBound ? -tree.leafSlots[k].second : 0;
@@ -180,7 +180,7 @@ void encClientValV2I(ClientData& clientData, const vector<int>& val, const Trlwe
 
 void expandRequestV2I(ClientData& clientData);
 
-void buildV2ITreeCPC(DecisionTreeV2ICPC& tree, const vector<Node>& nodes, const YatfheParameters& param);
+void buildV2ITreeCPC(DecisionTreeV2ICPC& tree, const vector<Node>& nodes, const YatfheParameters& param, bool skipZero = false);
 
 void rotV2ITreeCPC(DecisionTreeV2ICPCHelper& treeHelper, const DecisionTreeV2ICPC& tree, const ClientData& clientData,
                    const YatfheParameters& param, int numOuterThreads = 0);
@@ -203,7 +203,7 @@ void traverseV2ITreeNoSwitchCPC(DecisionTreeV2ICPCHelper& treeHelper, const Deci
                                const YatfheParameters& param, int numOuterThreads = 0);
 
 void buildV2IForestCPC(std::vector<DecisionTreeV2ICPC>& forest, const std::vector<std::vector<Node>>& nodes,
-                       int featureCount, const YatfheParameters& param);
+                       int featureCount, const YatfheParameters& param, bool skipZero = false);
 
 // Single-class (binary) GBDT
 void inferenceV2IGradientForestCPC(Tlwe& out, const std::vector<DecisionTreeV2ICPC>& forest, const ClientData& cd,

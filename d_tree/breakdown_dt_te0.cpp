@@ -36,14 +36,16 @@ int main(int argc, char* argv[]) {
     nlohmann::json results = nlohmann::json::array();
 
     for (const auto& path : opt.treePaths) {
-        const auto fd = loadForestFromJson(path);
+        auto fd = loadForestFromJson(path);
 
         if (fd.nodes.empty() || fd.samples.empty()) {
             cerr << "Warning: no trees or samples in " << path << ", skipping.\n";
             continue;
         }
 
-        const auto& treeNodes = fd.nodes[0];
+        auto& treeNodes = fd.nodes[0];
+        const bool skipZero = opt.skipLeaves == "label";
+        const int skippedLabel = skipZero ? skipLabel(treeNodes, false) : 0;
         const int nodeCount = static_cast<int>(treeNodes.size());
         const int leafCount = computeLeafCount(treeNodes);
         const int nSamples = static_cast<int>(fd.samples.size());
@@ -63,13 +65,14 @@ int main(int argc, char* argv[]) {
         entry["nSamples"] = nSamples;
 
         DecisionTreeTE0CPC tree{nodeCount, leafCount, fd.nFeatures, param};
-        buildTE0TreeCPC(tree, treeNodes, param);
+        buildTE0TreeCPC(tree, treeNodes, param, skipZero);
+        const size_t numPbs = tree.leafSlots.size();
         const int threads = opt.numThreads;
 
         const size_t uploadBytes = ClientDataTE0{tree.featureCount, param}.bytes();
         const size_t downloadBytes = Tlwe{param.n}.bytes;
 
-        for (int done = 0; done < opt.warmupRotations;) {
+        for (int done = 0; numPbs != 0 && done < opt.warmupRotations;) {
             DecisionTreeTE0CPCHelper warmHelper{tree, param};
             ClientDataTE0 warmCd{tree.featureCount, param};
             encClientValTE0(warmCd, fd.samples[0], trlweKey, param);
@@ -106,11 +109,16 @@ int main(int argc, char* argv[]) {
             cpuCal += st.cpuMs;
 
             Tlwe res{param.n};
-            st = measureBoth([&]{ groupLeafTE0TreeCPC(res, treeHelper, keys.ksk, param); });
-            sumGroup += st.wallMs;
-            cpuGroup += st.cpuMs;
+            if (numPbs != 0) {
+                st = measureBoth([&]{ groupLeafTE0TreeCPC(res, treeHelper, keys.ksk, param); });
+                sumGroup += st.wallMs;
+                cpuGroup += st.cpuMs;
+            }
 
             auto r = symDecTlweToInt(res, keys.tlweKey, param.torusBase);
+            if (skipZero && r == 0) {
+                r = skippedLabel;
+            }
             if (r == fd.expected[si]) {correct++;}
             cout << "  [TE0] sample " << si << ": res=" << r << "  expected=" << fd.expected[si] << "\n";
         }
@@ -138,6 +146,9 @@ int main(int argc, char* argv[]) {
         entry[SCHEME] = {
             {"nThreads", threads},
             {"warmup", opt.warmupRotations},
+            {"skipLeaves", opt.skipLeaves},
+            {"numPbs", numPbs},
+            {"wrongLabels", nSamples - correct},
             {"clientEncrypt_ms", sumEncrypt / nSamples},
             {"expandRequest_ms", avgExpand},
             {"compareTree_ms", avgRot},

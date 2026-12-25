@@ -13,7 +13,8 @@
 #include "yautil/initializer.h"
 #include "yautil/tool.h"
 
-#include "include/v2i_decision_tree.h"
+#include "include/best_constant.h"
+#include "include/setup_cost.h"
 
 #include <algorithm>
 #include <chrono>
@@ -76,6 +77,19 @@ inline ForestData loadForestFromJson(const string& path) {
     return fd;
 }
 
+inline int skipLabel(vector<Node>& nodes, const bool perParent) {
+    const int label = bestConstant(nodes, perParent, false);
+    for (auto& node : nodes) {
+        if (node.leftChild == -1 && node.leafValueLeft == label) {
+            node.leafValueLeft = 0;
+        }
+        if (node.rightChild == -1 && node.leafValueRight == label) {
+            node.leafValueRight = 0;
+        }
+    }
+    return label;
+}
+
 inline int computeLeafCount(const vector<Node>& nodes) {
     int count = 0;
     for (const auto& n : nodes) {
@@ -108,6 +122,7 @@ struct BenchOptions {
     string jsonOutputPath;
     int numThreads{1};
     int warmupRotations{0};
+    string skipLeaves{"label"};
     ParamOverrides overrides;
 };
 
@@ -116,6 +131,7 @@ inline void printUsage(const char* prog, const char* scheme) {
          << "  --json-output <out.json>   write timings to file\n"
          << "  --threads <n>              worker threads (default 1)\n"
          << "  --warmup <r>               untimed blind rotations cycles\n"
+         << "  --skip-leaves none|label   skip one class (default label)\n"
          << "Parameter overrides (default: the " << scheme << " set compiled into this binary)\n"
          << "  --torus-base <p>           plaintext modulus\n"
          << "  --radix-bits <b>           gadget base B = 2^b\n"
@@ -163,6 +179,15 @@ inline bool parseArgs(int argc, char* argv[], const char* scheme, BenchOptions& 
         if (arg == "--json-output") { if ((v = next(i, arg))) opt.jsonOutputPath = v; }
         else if (arg == "--threads") setInt(i, arg, opt.numThreads);
         else if (arg == "--warmup") setInt(i, arg, opt.warmupRotations);
+        else if (arg == "--skip-leaves") {
+            if ((v = next(i, arg))) {
+                opt.skipLeaves = v;
+                if (opt.skipLeaves != "none" && opt.skipLeaves != "label") {
+                    cerr << "Error: --skip-leaves requires none or label.\n";
+                    return false;
+                }
+            }
+        }
         else if (arg == "--torus-base") setParam(i, arg, &ParamOverrides::torusBase);
         else if (arg == "--radix-bits") setParam(i, arg, &ParamOverrides::radixBits);
         else if (arg == "--l") setParam(i, arg, &ParamOverrides::l);
@@ -220,104 +245,6 @@ struct EvalKeys {
         return trgswKey.trlweKey;
     }
 };
-
-inline size_t trlweWords(const Trlwe& c) {
-    return static_cast<size_t>(c.k + 1) * c.N;
-}
-
-inline size_t trgswMPWords(const TrgswMP& g) {
-    size_t w = 0;
-    for (const auto& row : g.c) {
-        for (const auto& c : row) {
-            w += trlweWords(c);
-        }
-    }
-    for (const auto& c : g.cPrime) {
-        w += trlweWords(c);
-    }
-    return w;
-}
-
-inline size_t bskWords(const BootstrappingKeyMP& bsk) {
-    size_t w = 0;
-    for (const auto& row : bsk.bsk) {
-        for (const auto& g : row) {
-            w += trgswMPWords(g);
-        }
-    }
-    return w;
-}
-
-inline size_t kskWords(const TlweKeySwitchingKey& ksk) {
-    size_t w = 0;
-    for (const auto& row : ksk.decomposedKsk) {
-        for (const auto& t : row) {
-            w += static_cast<size_t>(t.n) + 1;
-        }
-    }
-    return w;
-}
-
-inline size_t packedBytes(const size_t words, const int bits) {
-    return (words * static_cast<size_t>(bits) + 7) / 8;
-}
-
-struct SetupCost {
-    double bskMB{}, kskMB{};
-    double bskPackedMB{}, kskPackedMB{};
-    double totalMB() const { return bskMB + kskMB; }
-    double totalPackedMB() const { return bskPackedMB + kskPackedMB; }
-};
-
-inline SetupCost measureSetupCost(const BootstrappingKeyMP& bsk, const TlweKeySwitchingKey& ksk,
-                                  const YatfheParameters& param) {
-    constexpr double MB = 1024.0 * 1024.0;
-    const size_t bskW = bskWords(bsk);
-    const size_t kskW = kskWords(ksk);
-    return SetupCost {
-        static_cast<double>(bskW * sizeof(Torus)) / MB,
-        static_cast<double>(kskW * sizeof(LweTorus)) / MB,
-        static_cast<double>(packedBytes(bskW, param.torusBits)) / MB,
-        static_cast<double>(packedBytes(kskW, param.qLweBits)) / MB
-    };
-}
-
-inline void printSetupCost(const SetupCost& sc, const BootstrappingKeyMP& bsk, const TlweKeySwitchingKey& ksk,
-                           const YatfheParameters& param, const int level) {
-    cout << "\n--- Setup upload (one-time key material) ---\n"
-         << "  BSK  (" << bsk.n << " x " << bsk.bsk[0].size() << " TRGSW, l=" << level << "): "
-         << sc.bskMB << " MB stored, " << sc.bskPackedMB << " MB packed@" << param.torusBits << "b\n"
-         << "  KSK  (" << ksk.nCurrKey << " x " << ksk.level << " TLWE, n=" << ksk.nTargetKey << "): "
-         << sc.kskMB << " MB stored, " << sc.kskPackedMB << " MB packed@" << param.qLweBits << "b\n"
-         << "  total: " << sc.totalMB() << " MB stored, " << sc.totalPackedMB() << " MB packed\n";
-}
-
-inline nlohmann::json setupToJson(const SetupCost& sc, const BootstrappingKeyMP& bsk, const TlweKeySwitchingKey& ksk,
-                                  const YatfheParameters& param, const int level) {
-    return {
-        {"bsk_MB", sc.bskMB},
-        {"ksk_MB", sc.kskMB},
-        {"total_MB", sc.totalMB()},
-        {"bsk_packed_MB", sc.bskPackedMB},
-        {"ksk_packed_MB", sc.kskPackedMB},
-        {"total_packed_MB", sc.totalPackedMB()},
-        {"bskCount", bsk.n},
-        {"bskLevel", level},
-        {"kskRows", ksk.nCurrKey},
-        {"kskLevel", ksk.level},
-        {"torusBits", param.torusBits},
-        {"qLweBits", param.qLweBits},
-        {"n", param.n},
-        {"N", param.N},
-        {"k", param.k},
-        {"torusBase", param.torusBase},
-        {"radixBits", param.radixBits},
-        {"l", param.l},
-        {"lApprox", param.lApprox},
-        {"lweNoiseB", param.lweNoiseB},
-        {"rlweNoiseB", param.rlweNoiseB}
-    };
-}
 
 using BenchClock = std::chrono::steady_clock;
 using BenchMs = std::chrono::duration<double, std::milli>;

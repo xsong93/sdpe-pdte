@@ -19,7 +19,7 @@ esac
 HEXL_ROOT="${HEXL_ROOT-$DEFAULT_HEXL_ROOT}"
 
 if [ ! -d "$HEXL_ROOT" ]; then
-    echo "error: HEXL_ROOT=$HEXL_ROOT not found. Run ./hexl_build_all.sh" >&2
+    echo "error: HEXL_ROOT=$HEXL_ROOT not found. Install Intel HEXL (see README.md), or set HEXL_ROOT to its install prefix." >&2
     exit 1
 fi
 

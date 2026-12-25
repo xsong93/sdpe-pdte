@@ -17,7 +17,7 @@ while every leaf-parent off the active path extracts zero.
 
 | Dependency | Used by | Notes |
 |---|---|---|
-| CMake ≥ 3.10, a C++17 compiler | build | |
+| CMake ≥ 3.13, a C++17 compiler | build | |
 | [Intel HEXL](https://github.com/IntelLabs/hexl) | `yatfhe_lib` (NTT backend) | Install separately |
 | GMP (`gmpxx`) | `yatfhe_lib` | Install separately, see [gmplib.org](https://gmplib.org/) |
 | `zstd` | unpacking fixtures | `apt install zstd` |

@@ -29,7 +29,7 @@ void expandRequestTE0(ClientDataTE0& clientData) {
     }
 }
 
-void buildTE0TreeCPC(DecisionTreeTE0CPC& tree, const vector<Node>& nodes, const YatfheParameters& param) {
+void buildTE0TreeCPC(DecisionTreeTE0CPC& tree, const vector<Node>& nodes, const YatfheParameters& param, const bool skipZero) {
     if (!(nodes[0].quantWidth > 0 && nodes[0].quantWidth <= param.N)) {
         fprintf(stderr, "quantWidth = %d, param.N = %d\n", nodes[0].quantWidth, param.N);
         throw std::runtime_error("quantWidth out of range");
@@ -44,10 +44,6 @@ void buildTE0TreeCPC(DecisionTreeTE0CPC& tree, const vector<Node>& nodes, const 
         treeNode.leftChild = node.leftChild;
         treeNode.rightChild = node.rightChild;
 
-        if (node.leftChild == -1 || node.rightChild == -1) {
-            tree.leafParentsIdx.push_back(x);
-        }
-
         for (auto i = param.N - 1; i >= 0; i--) {
             if (i == 0 || i >= param.N - node.threshold) {
                 treeNode.threshold.coeffs[i] = 0;
@@ -56,19 +52,16 @@ void buildTE0TreeCPC(DecisionTreeTE0CPC& tree, const vector<Node>& nodes, const 
             treeNode.threshold.coeffs[i] = i > param.N - tree.quantWidth ? -1 : 0;
         }
 
-        if (node.isLeaf) {
-            for (int j = 0; j < 2; j++) {
-                const auto child = j == 0 ? node.leftChild : node.rightChild;
-
-                // leaf with a single child
-                if (child != -1) {
-                    continue;
-                }
-
-                tree.leafValues[leafCount++] = j == 0 ? node.leafValueLeft : node.leafValueRight;
-            }
+        if (node.leftChild == -1 && (!skipZero || node.leafValueLeft != 0)) {
+            tree.leafSlots.emplace_back(x, true);
+            tree.leafValues[leafCount++] = node.leafValueLeft;
+        }
+        if (node.rightChild == -1 && (!skipZero || node.leafValueRight != 0)) {
+            tree.leafSlots.emplace_back(x, false);
+            tree.leafValues[leafCount++] = node.leafValueRight;
         }
     }
+    tree.leafValues.resize(leafCount);
 }
 
 void rotTE0TreeCPC(DecisionTreeTE0CPCHelper& treeHelper, const DecisionTreeTE0CPC& tree, const ClientDataTE0& clientData,
@@ -111,7 +104,7 @@ void sumTE0TreePathCPC(DecisionTreeTE0CPCHelper& treeHelper, const DecisionTreeT
     for (int t = 0; t < T; t++) {
         threads.emplace_back([&, t, T] {
             for (int s = t; s < P; s += T) {
-                const auto [idx, isLeft] = treeHelper.leafSlots[s];
+                const auto [idx, isLeft] = tree.leafSlots[s];
                 auto& leafVal = treeHelper.leafVals[s];
                 addTrlwe(leafVal, cumSum[idx],
                          isLeft ? treeHelper.eNodes[idx].valLeft
@@ -203,7 +196,7 @@ void traverseTE0TreeCPC(Tlwe& res, DecisionTreeTE0CPCHelper& treeHelper, const D
         for (int t = 0; t < T; t++) {
             threads.emplace_back([&, t, T] {
                 for (int s = t; s < P; s += T) {
-                    const auto [idx, isLeft] = treeHelper.leafSlots[s];
+                    const auto [idx, isLeft] = tree.leafSlots[s];
                     const auto& edgeVal = isLeft ? treeHelper.eNodes[idx].valLeft
                                                  : treeHelper.eNodes[idx].valRight;
                     auto& leafVal = treeHelper.leafVals[s];
@@ -226,17 +219,21 @@ void traverseTE0TreeCPC(Tlwe& res, DecisionTreeTE0CPCHelper& treeHelper, const D
 }
 
 void buildTE0ForestCPC(std::vector<DecisionTreeTE0CPC>& forest, const std::vector<std::vector<Node>>& nodes,
-                       const int featureCount, const YatfheParameters& param) {
+                       const int featureCount, const YatfheParameters& param, const bool skipZero) {
     forest.reserve(nodes.size());
     for (const auto& treeNodes : nodes) {
         const int nodeCount = static_cast<int>(treeNodes.size());
         int leafCount = 0;
         for (const auto& n : treeNodes) {
-            if (n.leftChild  == -1) leafCount++;
-            if (n.rightChild == -1) leafCount++;
+            if (n.leftChild == -1) {
+                ++leafCount;
+            }
+            if (n.rightChild == -1) {
+                ++leafCount;
+            }
         }
         forest.emplace_back(nodeCount, leafCount, featureCount, param);
-        buildTE0TreeCPC(forest.back(), treeNodes, param);
+        buildTE0TreeCPC(forest.back(), treeNodes, param, skipZero);
     }
 }
 
@@ -311,8 +308,9 @@ void inferenceTE0GradientForestCPCTreeParallel(std::vector<Tlwe>& out, const std
                     rotTE0TreeCPC(treeHelper, treeI, cd, param, 1);
                     sumTE0TreePathCPC(treeHelper, treeI, ksk, param, 1);
                     calTE0TreeCPC(treeHelper, bskMP, param, 1);
-                    for (const auto& truePathValue : treeHelper.truePathValues)
+                    for (const auto& truePathValue : treeHelper.truePathValues) {
                         accumulateTrlwe(myAcc[treeClass[i]], truePathValue);
+                    }
                 }
             });
         }
